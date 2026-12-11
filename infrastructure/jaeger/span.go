@@ -2,6 +2,7 @@ package jaeger
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/funxdofficial/golang-module-jaeger/domain"
@@ -16,7 +17,7 @@ type span struct {
 	interactionName string
 	interactionType string
 	startTime       time.Time
-	finished        bool
+	finished        atomic.Bool // Finish dan log bisa dipanggil dari goroutine berbeda
 }
 
 // ensure span implements domain.Span.
@@ -32,7 +33,7 @@ func init() {
 }
 
 func (s *span) addEvent(level domain.LevelId, scope, message string) {
-	if s.finished {
+	if s.finished.Load() {
 		return
 	}
 	// Format: DD/Mon/YYYY HHMMSS.nanosecond (e.g. 27/Jun/2028 143052.123456789), Asia/Jakarta
@@ -52,7 +53,7 @@ func (s *span) addEvent(level domain.LevelId, scope, message string) {
 
 // Tag menambah tag kustom pada span (muncul di Jaeger).
 func (s *span) Tag(key, value string) {
-	if s.finished {
+	if s.finished.Load() {
 		return
 	}
 	s.otelSpan.SetAttributes(attribute.String(key, value))
@@ -92,10 +93,9 @@ func (s *span) Context() context.Context {
 }
 
 func (s *span) Finish() {
-	if s.finished {
+	if !s.finished.CompareAndSwap(false, true) {
 		return
 	}
-	s.finished = true
 	exectimeMs := time.Since(s.startTime).Milliseconds()
 	s.otelSpan.SetAttributes(attribute.Int64("exectime", exectimeMs))
 	s.otelSpan.End()
